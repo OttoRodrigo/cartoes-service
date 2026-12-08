@@ -12,10 +12,10 @@ O arquivo editável está em [`docs/fluxograma.drawio`](docs/fluxograma.drawio) 
 
 ## Pré-requisitos
 
-| Ferramenta | Versão mínima | Observação |
+| Ferramenta | Versão | Observação |
 |---|---|---|
 | SDK .NET | 10.0 | Versão usada: 10.0.404 (`dotnet --version`). |
-| PostgreSQL | 16 | Versão usada: 18, na porta **5433**. |
+| PostgreSQL | 18 (obrigatória) | Porta **5433** neste ambiente (a 5432 está ocupada pelo PostgreSQL 17). |
 | RabbitMQ Server + Erlang/OTP | RabbitMQ 3.13 com Erlang/OTP compatível | Plugin `rabbitmq_management` habilitado (painel em http://localhost:15672). |
 
 A instalação nativa do PostgreSQL e do RabbitMQ, o script `infra/init-db.sql` (que cria `cartoes_db`) e a verificação dos serviços do Windows estão no README do `clientes-service`. Este README assume que essa infraestrutura já está ativa.
@@ -50,10 +50,12 @@ A instalação nativa do PostgreSQL e do RabbitMQ, o script `infra/init-db.sql` 
    dotnet build
    ```
 
-5. Inicie a API. No ambiente `Development` (definido em `launchSettings.json`) as migrations do EF Core são aplicadas automaticamente na inicialização:
+5. Inicie a API. No ambiente `Development` as migrations do EF Core são aplicadas automaticamente na inicialização:
 
    ```powershell
-   dotnet run --project src/Cartoes.Api --launch-profile http
+   $env:ASPNETCORE_ENVIRONMENT = "Development"
+   $env:ASPNETCORE_URLS = "http://localhost:5003"
+   dotnet run --project src/Cartoes.Api --no-launch-profile
    ```
 
 6. Em outro terminal, verifique que o serviço responde. Um cliente sem cartões retorna `200` com lista vazia:
@@ -75,7 +77,7 @@ O serviço usa a configuração do ASP.NET Core. Em variáveis de ambiente, `:` 
 | `RabbitMq__Username` | Usuário de conexão ao RabbitMQ. | Sim | `<usuario-rabbitmq>` |
 | `RabbitMq__Password` | Senha do usuário do RabbitMQ. | Sim | `<senha-rabbitmq>` |
 | `ASPNETCORE_ENVIRONMENT` | Ambiente da aplicação. Em `Development` aplica as migrations ao iniciar e o `launchSettings.json` usa `Development`. | Não | `Development` |
-| `ASPNETCORE_URLS` | URL de escuta. O perfil `http` já define `http://localhost:5003`. | Não | `http://localhost:5003` |
+| `ASPNETCORE_URLS` | URL de escuta. Fixa a porta (use `http://localhost:5003`). | Não | `http://localhost:5003` |
 
 Se `ConnectionStrings__Postgres`, `RabbitMq__Username` ou `RabbitMq__Password` estiverem ausentes, o serviço falha na inicialização com `InvalidOperationException`.
 
@@ -176,7 +178,7 @@ O roteiro `scripts/forcar-falha-permanente.ps1` publica na fila `cartoes-propost
 ```powershell
 $env:RabbitMq__Username = "<usuario-rabbitmq>"
 $env:RabbitMq__Password = "<senha-rabbitmq>"
-pwsh scripts/forcar-falha-permanente.ps1
+pwsh scripts/forcar-falha-permanente.ps1   # ou: powershell -File scripts/forcar-falha-permanente.ps1
 ```
 
 Resultado esperado: com o serviço em execução, após cerca de 7 s (1 s + 2 s + 4 s) a fila `cartoes-proposta-gerada_error` tem exatamente 1 mensagem e os logs do serviço mostram quatro avisos `Falha ao processar PropostaGerada` (a execução inicial e as 3 retentativas), com `Tentativa` de 1 a 4.
@@ -187,12 +189,12 @@ Para verificar: abra http://localhost:15672, aba **Queues and Streams**, e confi
 
 ### Roteiro de serviço parado (retenção das mensagens)
 
-O roteiro `scripts/testar-retencao-cartoes-parado.ps1` mostra que a fila durável `cartoes-proposta-gerada` retém as `PropostaGerada` enquanto o `cartoes-service` está parado. Pré-requisitos: PostgreSQL, RabbitMQ, `clientes-service` (porta 5001) e `propostas-service` (porta 5015) em execução, e o `cartoes-service` iniciado ao menos uma vez (a fila precisa existir e estar vazia).
+O roteiro `scripts/testar-retencao-cartoes-parado.ps1` mostra que a fila durável `cartoes-proposta-gerada` retém as `PropostaGerada` enquanto o `cartoes-service` está parado. Pré-requisitos: PostgreSQL, RabbitMQ, `clientes-service` (porta 5001) e `propostas-service` (porta 5002) em execução, e o `cartoes-service` iniciado ao menos uma vez (a fila precisa existir e estar vazia).
 
 ```powershell
 $env:RabbitMq__Username = "<usuario-rabbitmq>"
 $env:RabbitMq__Password = "<senha-rabbitmq>"
-pwsh scripts/testar-retencao-cartoes-parado.ps1
+pwsh scripts/testar-retencao-cartoes-parado.ps1   # ou: powershell -File scripts/testar-retencao-cartoes-parado.ps1
 ```
 
 Passos: o roteiro pede para parar o `cartoes-service`, cadastra 3 clientes com CPFs válidos gerados na hora, lê `messages_ready` da fila pela API de gerenciamento (espera 3), pede para reiniciar o serviço e mede o tempo até a fila esvaziar (limite de 30 s). Por fim compara `GET /api/v1/cartoes/{clienteId}` com a quantidade e o limite da proposta de cada cliente. O código de saída é 0 quando tudo confere.
@@ -200,3 +202,14 @@ Passos: o roteiro pede para parar o `cartoes-service`, cadastra 3 clientes com C
 Para rodar sem intervenção manual, informe `-ProjetoCartoes <caminho do Cartoes.Api.csproj>` (o serviço já deve estar compilado). O roteiro para o processo na porta 5003 e o reinicia com `dotnet run --no-build --no-launch-profile`, herdando as variáveis de ambiente da sessão; pare esse processo ao terminar. Parâmetros opcionais: `-ClientesUrl`, `-PropostasUrl`, `-CartoesUrl`, `-ApiUrl`, `-QuantidadeClientes` e `-LimiteEsvaziarSegundos`.
 
 Os clientes, propostas e cartões criados ficam nos bancos; remova-os ao terminar o teste.
+
+## Próximos passos
+
+Itens ainda não implementados, que podem ser a evolução do serviço:
+
+- Health checks (`/health`) para banco e broker.
+- Correlation id nas requisições e logging estruturado.
+- `Dockerfile`, `docker-compose` e pipeline de CI.
+- Testes de integração com Testcontainers.
+- Fixar as versões dos pacotes NuGet.
+- O Swagger fica ativo em todos os ambientes, e as migrations automáticas rodam só em `Development`.
