@@ -1,0 +1,13 @@
+{
+  "ConnectionStrings": {
+    "Postgres": "Host=localhost;Port=5433;Database=cartoes_db;Username=<usuario>;Password=<senha>"
+  },
+  "RabbitMq": {
+    "Host": "localhost",
+    "Username": "<usuario>",
+    "Password": "<senha>"
+  },
+  "Logging": {
+    "LogLevel": { "Default": "Information", "Microsoft.AspNetCore": "Warning" }
+  }
+}
