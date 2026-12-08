@@ -1,0 +1,184 @@
+# cartoes-service
+
+## Responsabilidade do serviço
+
+O `cartoes-service` emite os cartões de crédito de um cliente a partir de uma proposta já calculada. Ele consome o evento `PropostaGerada` da fila `cartoes-proposta-gerada`, grava os cartões no banco `cartoes_db` (PostgreSQL) e expõe a consulta `GET /api/v1/cartoes/{clienteId}`. Ele não publica nenhum evento. O serviço faz parte de um fluxo de três serviços (`clientes-service`, `propostas-service` e `cartoes-service`) descrito no fluxograma abaixo.
+
+## Fluxograma
+
+![Fluxograma da solução](docs/fluxograma.png)
+
+O arquivo editável está em [`docs/fluxograma.drawio`](docs/fluxograma.drawio) (abra em https://app.diagrams.net). A imagem acima é a exportação do mesmo diagrama.
+
+## Pré-requisitos
+
+| Ferramenta | Versão mínima | Observação |
+|---|---|---|
+| SDK .NET | 10.0 | Versão usada: 10.0.404 (`dotnet --version`). |
+| PostgreSQL | 16 | Versão usada: 18, na porta **5433**. |
+| RabbitMQ Server + Erlang/OTP | RabbitMQ 3.13 com Erlang/OTP compatível | Plugin `rabbitmq_management` habilitado (painel em http://localhost:15672). |
+
+A instalação nativa do PostgreSQL e do RabbitMQ, o script `infra/init-db.sql` (que cria `cartoes_db`) e a verificação dos serviços do Windows estão no README do `clientes-service`. Este README assume que essa infraestrutura já está ativa.
+
+## Execução local
+
+1. Confirme que PostgreSQL e RabbitMQ estão ativos e que o banco `cartoes_db` existe:
+
+   ```powershell
+   Get-Service postgresql*, RabbitMQ
+   Test-NetConnection localhost -Port 5433
+   Test-NetConnection localhost -Port 5672
+   ```
+
+2. Crie a configuração local a partir do exemplo (o arquivo `appsettings.Development.json` está no `.gitignore` e não deve ser versionado):
+
+   ```powershell
+   Copy-Item src/Cartoes.Api/appsettings.Development.json.example src/Cartoes.Api/appsettings.Development.json
+   ```
+
+3. Edite `src/Cartoes.Api/appsettings.Development.json` e troque `<usuario>` e `<senha>` pelas credenciais do seu PostgreSQL e do seu RabbitMQ. Como alternativa, use variáveis de ambiente (veja a tabela abaixo), por exemplo na sessão atual:
+
+   ```powershell
+   $env:ConnectionStrings__Postgres = "Host=localhost;Port=5433;Database=cartoes_db;Username=<usuario>;Password=<senha>"
+   $env:RabbitMq__Username = "<usuario-rabbitmq>"
+   $env:RabbitMq__Password = "<senha-rabbitmq>"
+   ```
+
+4. Compile a solução:
+
+   ```powershell
+   dotnet build
+   ```
+
+5. Inicie a API. No ambiente `Development` (definido em `launchSettings.json`) as migrations do EF Core são aplicadas automaticamente na inicialização:
+
+   ```powershell
+   dotnet run --project src/Cartoes.Api --launch-profile http
+   ```
+
+6. Em outro terminal, verifique que o serviço responde. Um cliente sem cartões retorna `200` com lista vazia:
+
+   ```powershell
+   Invoke-RestMethod http://localhost:5003/api/v1/cartoes/00000000-0000-0000-0000-000000000001
+   ```
+
+   O Swagger fica em http://localhost:5003/swagger.
+
+## Variáveis de ambiente
+
+O serviço usa a configuração do ASP.NET Core. Em variáveis de ambiente, `:` é escrito como `__`. Os valores abaixo são exemplos; nenhum é um segredo real.
+
+| Variável | Finalidade | Obrigatória | Exemplo |
+|---|---|---|---|
+| `ConnectionStrings__Postgres` | Connection string do banco `cartoes_db`. | Sim | `Host=localhost;Port=5433;Database=cartoes_db;Username=<usuario>;Password=<senha>` |
+| `RabbitMq__Host` | Host do RabbitMQ. | Não (padrão `localhost`) | `localhost` |
+| `RabbitMq__Username` | Usuário de conexão ao RabbitMQ. | Sim | `<usuario-rabbitmq>` |
+| `RabbitMq__Password` | Senha do usuário do RabbitMQ. | Sim | `<senha-rabbitmq>` |
+| `ASPNETCORE_ENVIRONMENT` | Ambiente da aplicação. Em `Development` aplica as migrations ao iniciar e o `launchSettings.json` usa `Development`. | Não | `Development` |
+| `ASPNETCORE_URLS` | URL de escuta. O perfil `http` já define `http://localhost:5003`. | Não | `http://localhost:5003` |
+
+Se `ConnectionStrings__Postgres`, `RabbitMq__Username` ou `RabbitMq__Password` estiverem ausentes, o serviço falha na inicialização com `InvalidOperationException`.
+
+## Endpoints
+
+### GET /api/v1/cartoes/{clienteId}
+
+Lista os cartões emitidos para o cliente, ordenados por `sequencia`. Retorna lista vazia quando não há cartões (cliente Negado ou proposta ainda não processada).
+
+Requisição:
+
+```powershell
+Invoke-RestMethod http://localhost:5003/api/v1/cartoes/3f2b8c1e-5d4a-4b7e-9a10-2c6f1e8d7a55
+```
+
+Resposta de sucesso (`200 OK`):
+
+```json
+[
+  { "id": "b1e0c9a2-7f64-4f0e-8a31-5d9c2e4f6a01", "sequencia": 1, "limite": 5000.00, "emitidoEm": "2026-12-08T18:30:12.114Z" },
+  { "id": "0d7a4e55-91c2-4b8f-a6d3-3e1f7b2c9a02", "sequencia": 2, "limite": 5000.00, "emitidoEm": "2026-12-08T18:30:12.114Z" }
+]
+```
+
+Resposta de erro de validação (`400 Bad Request`, `clienteId` que não é GUID):
+
+```json
+{
+  "type": "https://tools.ietf.org/html/rfc9110#section-15.5.1",
+  "title": "Requisicao invalida.",
+  "status": 400,
+  "errors": { "clienteId": ["O clienteId informado nao e um GUID valido."] }
+}
+```
+
+Outros erros: `503 Service Unavailable` (ProblemDetails) quando o banco está inacessível e `500` (ProblemDetails) para falhas inesperadas.
+
+## Eventos
+
+### Consumidos
+
+| Evento | Direção | Fila | Observação |
+|---|---|---|---|
+| `PropostaGerada` | Consumido | `cartoes-proposta-gerada` | DLQ: `cartoes-proposta-gerada_error`. Publicado pelo `propostas-service`. |
+
+Payload (o contrato é o record `Credito.Contratos.PropostaGerada`; o MassTransit o envia dentro de um envelope e a exchange se chama `Credito.Contratos:PropostaGerada`):
+
+```json
+{
+  "clienteId": "3f2b8c1e-5d4a-4b7e-9a10-2c6f1e8d7a55",
+  "score": 720,
+  "status": "Aprovado",
+  "limitePorCartao": 5000.00,
+  "quantidadeCartoes": 2
+}
+```
+
+### Publicados
+
+nenhum
+
+Cada serviço mantém sua própria cópia do contrato em `src/Cartoes.Infrastructure/Mensageria/Contratos/PropostaGerada.cs`. A desserialização casa por nome de propriedade e a exchange é nomeada por `Namespace:NomeDoTipo`. Por isso o namespace `Credito.Contratos` e o nome do record precisam ser iguais em todos os serviços; alterar o contrato exige atualizar as três cópias. Propriedades opcionais novas são compatíveis, pois campos desconhecidos são ignorados.
+
+## Decisões técnicas
+
+- **MassTransit/RabbitMQ.** A comunicação entre os serviços é assíncrona por eventos, o que desacopla a emissão de cartões do cadastro. O MassTransit cria exchange, fila e DLQ por convenção, e a fila `cartoes-proposta-gerada` é durável: se o serviço estiver parado, as mensagens ficam retidas e são entregues na volta.
+- **PostgreSQL com EF Core.** Cada serviço tem seu próprio banco (`cartoes_db`), sem acesso a dados de outros serviços. O EF Core com Npgsql fornece migrations versionadas (`src/Cartoes.Infrastructure/Migrations`) aplicadas automaticamente em `Development`.
+- **Retry.** O consumidor usa `UseMessageRetry` com 3 retentativas e intervalos de 1 s, 2 s e 4 s. Isso absorve falhas transitórias (por exemplo, banco indisponível por alguns segundos) sem intervenção manual.
+- **DLQ.** Se as 3 retentativas falharem, o MassTransit move a mensagem para a fila `cartoes-proposta-gerada_error`, preservando o corpo original e a exceção nos headers. Nenhuma mensagem é perdida e é possível reprocessá-la depois de corrigir a causa.
+- **Idempotência.** Antes de emitir, o handler verifica se já existem cartões para o `ClienteId` e, se existirem, não faz nada. Além disso, o índice único (`ClienteId`, `Sequencia`) em `Cartoes` impede a duplicidade em caso de corrida. Assim, reprocessar a mesma mensagem não aumenta a quantidade de cartões.
+- **Premissa: emissão de cartões.** O enunciado diz "até 2 cartões". O serviço emite exatamente o número informado na proposta, e a faixa de score 501 a 1000 do `propostas-service` sempre informa 2 cartões de R$ 5.000,00. A faixa 101 a 500 informa 1 cartão de R$ 1.000,00. Quantidade fora de 1 a 2 ou limite menor ou igual a zero em uma proposta Aprovada gera `PropostaInvalidaException`, que segue para retry e DLQ.
+- **Proposta Negada.** Status `Negado` (faixa 0 a 100) não emite cartão algum e a mensagem é considerada processada com sucesso, sem retry nem DLQ. Um status desconhecido é inválido e vai para a DLQ.
+- **Premissas de score.** O cálculo do score, as faixas e os dados simulados (`DadosScore`, derivados do CPF) pertencem ao `propostas-service` e estão documentados no README dele. Este serviço apenas recebe o resultado na `PropostaGerada`. Em produção, os dados de score viriam de um serviço externo.
+
+## Testes
+
+A partir da raiz do repositório:
+
+```powershell
+dotnet test
+```
+
+Resultado esperado: código de saída 0, 0 falhos e 0 ignorados. Na última execução: `Aprovado! – Com falha: 0, Aprovado: 24, Ignorado: 0, Total: 24`. Os testes cobrem quantidade e limite por faixa, proposta Negada, idempotência da emissão e o endpoint de consulta, e não exigem PostgreSQL nem RabbitMQ ativos.
+
+## Inspecionar filas e DLQ no RabbitMQ
+
+1. Abra http://localhost:15672 e entre com o usuário do RabbitMQ (por exemplo `<usuario-rabbitmq>`; o usuário padrão de instalação é `guest`, que só funciona a partir de `localhost`) e a senha que você definiu.
+2. Abra a aba **Queues and Streams**. As filas deste serviço são:
+   - `cartoes-proposta-gerada`: fila de entrada. A coluna **Ready** deve voltar a 0 em poucos segundos.
+   - `cartoes-proposta-gerada_error`: a DLQ, onde ficam as mensagens mortas.
+3. Clique em `cartoes-proposta-gerada_error`, abra **Get messages**, escolha `Ack mode: Nack message requeue true` e clique em **Get Message(s)**. O corpo é o JSON original e os headers `MT-Fault-*` trazem a exceção e a mensagem de erro.
+4. Para reprocessar, corrija a causa e use **Move messages** (shovel) na DLQ de volta para a fila `cartoes-proposta-gerada`, ou publique a mensagem de novo.
+
+### Roteiro de falha permanente
+
+O roteiro `scripts/forcar-falha-permanente.ps1` publica na fila `cartoes-proposta-gerada`, pela API de gerenciamento do RabbitMQ, uma `PropostaGerada` Aprovada com `quantidadeCartoes` igual a 3 (inválida). Ele lê as credenciais de variáveis de ambiente:
+
+```powershell
+$env:RabbitMq__Username = "<usuario-rabbitmq>"
+$env:RabbitMq__Password = "<senha-rabbitmq>"
+pwsh scripts/forcar-falha-permanente.ps1
+```
+
+Resultado esperado: com o serviço em execução, após cerca de 7 s (1 s + 2 s + 4 s) a fila `cartoes-proposta-gerada_error` tem exatamente 1 mensagem e os logs do serviço mostram quatro avisos `Falha ao processar PropostaGerada` (a execução inicial e as 3 retentativas), com `Tentativa` de 1 a 4.
+
+> Nota: o script é entregue por outra tarefa do plano (branch `feature/checkpoint-dlq-falha-permanente`) e pode não estar presente nesta branch. Até que ele exista, é possível publicar manualmente uma `PropostaGerada` inválida pela aba **Exchanges** do painel, na exchange `Credito.Contratos:PropostaGerada`, usando o envelope do MassTransit.
