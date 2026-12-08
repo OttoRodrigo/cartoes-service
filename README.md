@@ -184,3 +184,19 @@ Resultado esperado: com o serviço em execução, após cerca de 7 s (1 s + 2 s 
 O script aceita o parâmetro opcional `-ClienteId <guid>` (padrão: um GUID novo) e a fila precisa existir, ou seja, o serviço deve ter sido iniciado ao menos uma vez. Em Windows PowerShell 5.1, use `powershell -File scripts/forcar-falha-permanente.ps1`.
 
 Para verificar: abra http://localhost:15672, aba **Queues and Streams**, e confirme que `cartoes-proposta-gerada_error` tem 1 mensagem (em **Get messages**, o corpo é o JSON original e o header `MT-Fault-Message` traz a exceção) e que `cartoes-proposta-gerada` tem 0. A tabela `Cartoes` não deve ter linhas do `clienteId` informado. Depois, descarte a mensagem de teste com **Purge Messages** na DLQ.
+
+### Roteiro de serviço parado (retenção das mensagens)
+
+O roteiro `scripts/testar-retencao-cartoes-parado.ps1` mostra que a fila durável `cartoes-proposta-gerada` retém as `PropostaGerada` enquanto o `cartoes-service` está parado. Pré-requisitos: PostgreSQL, RabbitMQ, `clientes-service` (porta 5001) e `propostas-service` (porta 5015) em execução, e o `cartoes-service` iniciado ao menos uma vez (a fila precisa existir e estar vazia).
+
+```powershell
+$env:RabbitMq__Username = "<usuario-rabbitmq>"
+$env:RabbitMq__Password = "<senha-rabbitmq>"
+pwsh scripts/testar-retencao-cartoes-parado.ps1
+```
+
+Passos: o roteiro pede para parar o `cartoes-service`, cadastra 3 clientes com CPFs válidos gerados na hora, lê `messages_ready` da fila pela API de gerenciamento (espera 3), pede para reiniciar o serviço e mede o tempo até a fila esvaziar (limite de 30 s). Por fim compara `GET /api/v1/cartoes/{clienteId}` com a quantidade e o limite da proposta de cada cliente. O código de saída é 0 quando tudo confere.
+
+Para rodar sem intervenção manual, informe `-ProjetoCartoes <caminho do Cartoes.Api.csproj>` (o serviço já deve estar compilado). O roteiro para o processo na porta 5003 e o reinicia com `dotnet run --no-build --no-launch-profile`, herdando as variáveis de ambiente da sessão; pare esse processo ao terminar. Parâmetros opcionais: `-ClientesUrl`, `-PropostasUrl`, `-CartoesUrl`, `-ApiUrl`, `-QuantidadeClientes` e `-LimiteEsvaziarSegundos`.
+
+Os clientes, propostas e cartões criados ficam nos bancos; remova-os ao terminar o teste.
