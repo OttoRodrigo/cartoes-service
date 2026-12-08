@@ -1,0 +1,18 @@
+﻿# Build
+bin/
+obj/
+*.user
+*.suo
+.vs/
+.idea/
+
+# Configuracao local e segredos
+appsettings.Development.json
+appsettings.*.local.json
+*.env
+.env
+.env.*
+secrets.json
+*.pfx
+*.key
+*.pem
