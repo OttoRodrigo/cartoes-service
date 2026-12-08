@@ -21,7 +21,7 @@ Com -ProjetoCartoes, o servico reiniciado herda as variaveis de ambiente desta s
 [CmdletBinding()]
 param(
     [string] $ClientesUrl = 'http://localhost:5001',
-    [string] $PropostasUrl = 'http://localhost:5015',
+    [string] $PropostasUrl = 'http://localhost:5002',
     [string] $CartoesUrl = 'http://localhost:5003',
     [string] $ApiUrl = 'http://localhost:15672',
     [string] $Fila = 'cartoes-proposta-gerada',
