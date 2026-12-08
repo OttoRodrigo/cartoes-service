@@ -181,4 +181,6 @@ pwsh scripts/forcar-falha-permanente.ps1
 
 Resultado esperado: com o serviço em execução, após cerca de 7 s (1 s + 2 s + 4 s) a fila `cartoes-proposta-gerada_error` tem exatamente 1 mensagem e os logs do serviço mostram quatro avisos `Falha ao processar PropostaGerada` (a execução inicial e as 3 retentativas), com `Tentativa` de 1 a 4.
 
-> Nota: o script é entregue por outra tarefa do plano (branch `feature/checkpoint-dlq-falha-permanente`) e pode não estar presente nesta branch. Até que ele exista, é possível publicar manualmente uma `PropostaGerada` inválida pela aba **Exchanges** do painel, na exchange `Credito.Contratos:PropostaGerada`, usando o envelope do MassTransit.
+O script aceita o parâmetro opcional `-ClienteId <guid>` (padrão: um GUID novo) e a fila precisa existir, ou seja, o serviço deve ter sido iniciado ao menos uma vez. Em Windows PowerShell 5.1, use `powershell -File scripts/forcar-falha-permanente.ps1`.
+
+Para verificar: abra http://localhost:15672, aba **Queues and Streams**, e confirme que `cartoes-proposta-gerada_error` tem 1 mensagem (em **Get messages**, o corpo é o JSON original e o header `MT-Fault-Message` traz a exceção) e que `cartoes-proposta-gerada` tem 0. A tabela `Cartoes` não deve ter linhas do `clienteId` informado. Depois, descarte a mensagem de teste com **Purge Messages** na DLQ.
