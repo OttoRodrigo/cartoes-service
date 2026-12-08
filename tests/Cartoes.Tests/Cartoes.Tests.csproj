@@ -19,6 +19,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\src\Cartoes.Api\Cartoes.Api.csproj" />
     <ProjectReference Include="..\..\src\Cartoes.Domain\Cartoes.Domain.csproj" />
     <ProjectReference Include="..\..\src\Cartoes.Application\Cartoes.Application.csproj" />
     <ProjectReference Include="..\..\src\Cartoes.Infrastructure\Cartoes.Infrastructure.csproj" />
